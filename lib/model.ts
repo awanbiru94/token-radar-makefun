@@ -19,11 +19,15 @@
 //   dropMul   = 0.9 when change_7d < -20, else 1
 //   implied   = max(1, round(base x growthMul x ageMul x chainMul x dropMul))
 //
-// A farm plan is derived from the same record: the category picks the action,
-// the TVL picks the capital, the age picks the holding window. Every step
-// states what it costs and how long it takes. Plans are written for the
-// protocol in front of the reader, never copied from another row: the action,
-// the capital and the holding window all come from that row's own figures.
+// A farm plan is derived from the same record: the category picks the core
+// action and the weekly qualifying action, the TVL picks the capital, the age
+// picks the holding window, the first chain picks the gas costs, and the
+// seven-day change writes the plan's trend note (a fall of 20% or more earns a
+// warning, a rise of 20% or more a note on competition). Every step states
+// what it costs and how long it takes. Plans are written for the protocol in
+// front of the reader, never copied from another row: the actions, the
+// capital, the gas, the trend note and the holding window all come from that
+// row's own figures.
 
 /** One protocol as the sealed snapshot records it. */
 export interface SnapshotProtocol {
@@ -299,6 +303,42 @@ function chainOf(p: SnapshotProtocol): string {
   return p.chains.length > 0 ? p.chains[0]! : 'its main chain';
 }
 
+/** Chains where a transaction costs cents, not dollars (the snapshot's own
+ *  chain names; every other named chain is priced as mid, Ethereum as high). */
+const LOW_GAS = new Set([
+  'arbitrum', 'base', 'optimism', 'polygon', 'bnb chain', 'solana', 'avalanche',
+  'zksync era', 'linea', 'scroll', 'mantle', 'blast', 'mode', 'zora', 'fantom',
+  'gnosis', 'celo', 'moonbeam', 'aurora', 'metis', 'boba', 'fraxtal', 'taiko',
+  'unichain', 'monad', 'sonic', 'berachain', 'corn', 'katana', 'arc',
+  'robinhood chain', 'sui', 'aptos', 'near', 'tron', 'stellar',
+]);
+
+/** What one transaction on a chain costs a farmer, in words and dollars. */
+function gasProfile(chain: string): { perTx: string; first: string } {
+  const c = chain.toLowerCase();
+  if (c === 'ethereum') return { perTx: 'about $8-15 of gas', first: 'about $12 of gas for the first transaction' };
+  if (LOW_GAS.has(c)) return { perTx: 'about $0.10-1 of gas', first: 'under $1 of gas for the first transaction' };
+  return { perTx: 'about $1-3 of gas', first: 'about $2 of gas for the first transaction' };
+}
+
+/** The weekly qualifying action, from the protocol's own category. */
+function weeklyActionFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  const name = p.name;
+  if (c.includes('lend') || c.includes('cdp') || c.includes('borrow') || c.includes('collateral')) return `supply a small top-up on ${name}, borrow a small amount against it once, then repay within the same week`;
+  if (c.includes('dex') || c.includes('swap') || c.includes('leveraged farm') || c.includes('yield aggregator')) return `make one swap and one small liquidity top-up in ${name}'s deepest pool`;
+  if (c.includes('bridge')) return `bridge a small amount into the chain through ${name} and one small amount back`;
+  if (c.includes('liquid staking') || c.includes('restak') || c.includes('staking')) return `stake or unstake a small amount through ${name}, or claim and re-stake the rewards`;
+  if (c.includes('perpetual') || c.includes('derivative') || c.includes('options')) return `open and close one small hedged trade on ${name}, sized so the funding cost stays under $1`;
+  if (c.includes('prediction')) return `take one small position in a fresh market on ${name}`;
+  if (c.includes('launchpad')) return `join the waitlist or staking pool step ${name} opens that week, if any, and keep the stake in place`;
+  if (c.includes('yield') || c.includes('curator') || c.includes('allocator') || c.includes('vault')) return `deposit or withdraw a small amount in the ${name} vault so the share balance moves`;
+  if (c.includes('stable')) return `mint or redeem a small amount of the stable asset through ${name}`;
+  if (c.includes('rwa') || c.includes('real world')) return `mint or redeem a small amount of ${name}'s asset, or claim the yield it paid`;
+  if (c.includes('insurance')) return `extend the cover from ${name} by one period, or stake a small amount in its capital pool`;
+  return `make one deposit, withdrawal or claim on ${name} so the wallet's activity for the week is on its record`;
+}
+
 /** The capital one farm position needs, from the protocol's own TVL. */
 function capitalFor(p: SnapshotProtocol): number {
   if (p.tvl_usd >= 5_000_000_000) return 250;
@@ -343,34 +383,43 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
   const action = actionFor(p, capital, chain);
+  const gas = gasProfile(chain);
+  const weekly = weeklyActionFor(p);
+  const trend = p.change_7d === null
+    ? `The snapshot records no seven-day TVL change for ${p.name}, so judge its trend from the position itself, not from a number this record does not carry.`
+    : p.change_7d <= -20
+      ? `Its TVL fell ${Math.abs(p.change_7d).toFixed(1)}% in the seven days before the snapshot (the model's drop band), so re-check the trend every week and add nothing while it keeps falling.`
+      : p.change_7d >= 20
+        ? `Its TVL grew ${p.change_7d.toFixed(1)}% in the seven days before the snapshot, so expect competition for the same farm and keep the weekly action regular.`
+        : `Its TVL moved ${p.change_7d.toFixed(1)}% in the seven days before the snapshot, a steady record: the plain weekly rhythm below is enough.`;
   return [
     {
-      text: `Set aside a fresh wallet that holds only the funds you plan to farm, and store its seed phrase offline, never in a screenshot.`,
-      cost: 'under $3 of gas for the first transaction',
+      text: `Set aside a fresh wallet that holds only the funds you plan to farm on ${chain}, fund it with a small native gas balance for that chain, and store its seed phrase offline, never in a screenshot.`,
+      cost: gas.first,
       time: '5 minutes',
     },
     {
       text: action,
-      cost: `$${capital} of capital plus about $${capital >= 150 ? 8 : 4} of gas`,
+      cost: `$${capital} of capital plus ${gas.perTx}`,
       time: '15 minutes to set up',
     },
     {
-      text: `Do one qualifying action every week on the same wallet: a deposit, a borrow, a swap, a vote, or a claim.`,
-      cost: 'about $2 of gas a week',
+      text: `Every week on the same wallet, ${weekly}.`,
+      cost: `${gas.perTx} a week`,
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days, so the activity lands in more than one snapshot window.`,
+      text: `Hold the position for at least ${hold} days, so the activity lands in more than one snapshot window. ${trend}`,
       cost: `the $${capital} stays locked in the position`,
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page from the link it publishes, and check the wallet's standing there.`,
+      text: `Before you withdraw, open ${p.name}'s own points or rewards page from the link it publishes, and check the wallet's standing there; if it runs no points page, check its rewards or governance page instead.`,
       cost: 'free to check; never pay anyone to claim',
       time: '10 minutes',
     },
     {
-      text: `Log the wallet, the dates, and every transaction hash; re-check that the protocol still records no token before each new deposit.`,
+      text: `Log the wallet, the dates, and every transaction hash; re-check that ${p.name} still records no token before each new deposit, and keep the ${chain} gas balance topped up.`,
       cost: 'nothing but the log',
       time: '5 minutes',
     },
