@@ -89,16 +89,34 @@
 
   <section class="method">
     <h2>How the radar scores</h2>
-    <p>Model <strong>radar-2</strong> reads only the snapshot's own figures. For a protocol
-    that records no token:</p>
-    <p class="formula">implied = TVL × 0.30 × (1 + 0.6 × growth₇d) × age × chains × drop</p>
+    <p>Model <strong>radar-3</strong> reads only the snapshot's own figures. For a protocol
+    that records no token, the value starts from what live tokens in its own
+    category are actually worth against their TVL — not from a fixed number:</p>
+    <p class="formula">implied = TVL × category multiple × (1 + 0.6 × growth₇d) × age × chains × drop</p>
     <ul>
+      <li><strong>category multiple</strong> — the median market-cap / TVL of the
+      live-token protocols in the same category, pulled toward the global
+      median (<span id="global-median">…</span>) with a prior weight of 5, so a
+      category with one or two live tokens is never set by a single outlier;
+      clamped to 0.05…2.00. The table below shows every category's working.</li>
       <li><strong>growth₇d</strong> — the TVL change over seven days, clamped to −80%…+200%.</li>
       <li><strong>age</strong> — 0.50 + 0.50 × min(age, 4 years) / 4 years; a protocol tracked
       longer with no token counts for more. Unknown listing date counts as 540 days.</li>
       <li><strong>chains</strong> — 1 + 0.05 per extra chain, up to four extra.</li>
       <li><strong>drop</strong> — 0.90 when the seven-day change is below −20%.</li>
     </ul>
+    <h3>Category multiples — from this snapshot's own live tokens</h3>
+    <table id="comparables">
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th class="num">Live tokens</th>
+          <th class="num">Category median</th>
+          <th class="num">Applied multiple</th>
+        </tr>
+      </thead>
+      <tbody id="comp-rows"></tbody>
+    </table>
     <p>The board covers all <span id="wl-count">40</span> watchlist protocols (TVL ≥ $50M,
     no token recorded, not a wrapped, staked or bridged product) plus the strongest
     pre-token protocols below that floor. A protocol "records no token" when its
@@ -110,7 +128,7 @@
 </main>
 
 <footer>
-  <p>Token Radar · model radar-2 · static page, no network · not financial advice.</p>
+  <p>Token Radar · model radar-3 · static page, no network · not financial advice.</p>
 </footer>
 <script src="../data.js"></script>
 <script src="app.js"></script>

@@ -126,6 +126,11 @@ tbody tr.selected { background: #2a2413; box-shadow: inset 3px 0 0 var(--accent)
 .model-cell { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; }
 .model-cell .k { color: var(--muted); font-size: 12px; }
 .model-cell .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.model-cell .s { color: var(--muted); font-size: 12px; margin-top: 3px; line-height: 1.45; }
+.muted { color: var(--muted); }
+#comparables { margin: 10px 0 6px; }
+#comparables tbody tr { cursor: default; }
+.method h3 { font-size: 15px; margin: 16px 0 6px; color: var(--text); }
 .close-btn {
   float: right;
   background: none;

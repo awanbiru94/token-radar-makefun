@@ -33,6 +33,12 @@
     if (n >= 365) return (n / 365).toFixed(1) + 'y';
     return n + 'd';
   }
+  // Long chain lists wrap into a wall of text; show the first three and count the rest.
+  function shortChains(chains) {
+    if (!chains || !chains.length) return '—';
+    if (chains.length <= 3) return esc(chains.join(', '));
+    return esc(chains.slice(0, 3).join(', ')) + ' <span class="muted">+' + (chains.length - 3) + ' more</span>';
+  }
 
   // ---- header facts ----
   document.getElementById('meta').innerHTML =
@@ -42,6 +48,15 @@
   document.getElementById('wl-count').textContent = String(R.watchlist_size);
   document.getElementById('tab-note').textContent = 'Model ' + R.model_version + ' · values are implied, not prices';
   document.getElementById('src').textContent = 'Source: ' + R.source + '. Snapshot as of ' + R.as_of + '.';
+  document.getElementById('global-median').textContent = '×' + R.global_median.toFixed(2);
+
+  // ---- comparables table: the model's multiples, with their evidence ----
+  document.getElementById('comp-rows').innerHTML = R.comparables.map(function (c) {
+    return '<tr><td>' + esc(c.category) + '</td>' +
+      '<td class="num">' + c.comparables + '</td>' +
+      '<td class="num">' + (c.category_median == null ? '—' : '×' + c.category_median.toFixed(2)) + '</td>' +
+      '<td class="num"><strong>×' + c.multiple.toFixed(2) + '</strong></td></tr>';
+  }).join('');
 
   // ---- filter options ----
   var cats = {}, chains = {};
@@ -126,7 +141,7 @@
       '<td><span class="name">' + esc(r.name) + '</span>' + badge +
       '<br><span class="slug">' + esc(r.slug) + '</span></td>' +
       '<td>' + esc(r.category || '—') + '</td>' +
-      '<td>' + esc(r.chains.join(', ') || '—') + '</td>' +
+      '<td>' + shortChains(r.chains) + '</td>' +
       '<td class="num">' + money(r.tvl_usd) + '</td>' +
       '<td class="num">' + pct(r.change_7d) + '</td>' +
       '<td class="num">' + age(r.age_days) + '</td>' +
@@ -146,7 +161,7 @@
     el.innerHTML = R.live.map(function (p) {
       return '<tr><td><span class="name">' + esc(p.name) + '</span><br><span class="slug">' + esc(p.slug) + '</span></td>' +
         '<td>' + esc(p.category || '—') + '</td>' +
-        '<td>' + esc(p.chains.join(', ') || '—') + '</td>' +
+        '<td>' + shortChains(p.chains) + '</td>' +
         '<td class="num">' + money(p.tvl_usd) + '</td>' +
         '<td class="num"><strong>' + money(p.mcap_usd) + '</strong></td>' +
         '<td class="num">' + pct(p.change_7d) + '</td></tr>';
@@ -166,14 +181,17 @@
       '<button class="close-btn" type="button" id="close-detail">Close ✕</button>' +
       '<h2>' + esc(r.name) + ' <span class="slug">#' + r.rank + ' · ' + esc(r.slug) + '</span></h2>' +
       '<div class="facts"><span>Category <strong>' + esc(r.category || '—') + '</strong></span>' +
-      '<span>Chains <strong>' + esc(r.chains.join(', ') || '—') + '</strong></span>' +
+      '<span>Chains <strong>' + shortChains(r.chains) + '</strong></span>' +
       '<span>TVL <strong>' + money(r.tvl_usd) + '</strong></span>' +
       '<span>7-day <strong>' + (r.change_7d == null ? '—' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</strong></span>' +
       '<span>Listed <strong>' + esc(r.listed_at || 'unknown') + '</strong></span>' +
       '<span>Token <strong>none recorded</strong></span></div>' +
       '<h3>Model breakdown — implied value ' + money(r.implied_value_usd) + '</h3>' +
       '<div class="model-grid">' +
-      '<div class="model-cell"><div class="k">TVL × 0.30 (base)</div><div class="v">' + money(r.tvl_usd * 0.3) + '</div></div>' +
+      '<div class="model-cell"><div class="k">Category multiple — ' + esc(r.category || 'uncategorised') + '</div><div class="v">×' + r.category_multiple.toFixed(2) + '</div>' +
+      '<div class="s">Median mcap/TVL of ' + r.category_comparables + ' live token' + (r.category_comparables === 1 ? '' : 's') +
+      ' in this category' + (r.category_median == null ? ', none — global median ×' + R.global_median.toFixed(2) + ' applies' : ' (×' + r.category_median.toFixed(2) + '), pulled toward the global ×' + R.global_median.toFixed(2)) + '</div></div>' +
+      '<div class="model-cell"><div class="k">TVL (base)</div><div class="v">' + money(r.tvl_usd) + '</div></div>' +
       '<div class="model-cell"><div class="k">Growth multiplier</div><div class="v">×' + r.growth_multiplier.toFixed(2) + '</div></div>' +
       '<div class="model-cell"><div class="k">Age multiplier</div><div class="v">×' + r.age_multiplier.toFixed(2) + '</div></div>' +
       '<div class="model-cell"><div class="k">Chain multiplier</div><div class="v">×' + r.chain_multiplier.toFixed(2) + '</div></div>' +
