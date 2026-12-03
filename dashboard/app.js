@@ -55,6 +55,7 @@
     return '<tr><td>' + esc(c.category) + '</td>' +
       '<td class="num">' + c.comparables + '</td>' +
       '<td class="num">' + (c.category_median == null ? '—' : '×' + c.category_median.toFixed(2)) + '</td>' +
+      '<td class="num">' + (c.category_spread ? '×' + c.category_spread.toFixed(2) : '—') + '</td>' +
       '<td class="num"><strong>×' + c.multiple.toFixed(2) + '</strong></td></tr>';
   }).join('');
 
@@ -190,7 +191,8 @@
       '<div class="model-grid">' +
       '<div class="model-cell"><div class="k">Category multiple — ' + esc(r.category || 'uncategorised') + '</div><div class="v">×' + r.category_multiple.toFixed(2) + '</div>' +
       '<div class="s">Median mcap/TVL of ' + r.category_comparables + ' live token' + (r.category_comparables === 1 ? '' : 's') +
-      ' in this category' + (r.category_median == null ? ', none — global median ×' + R.global_median.toFixed(2) + ' applies' : ' (×' + r.category_median.toFixed(2) + '), pulled toward the global ×' + R.global_median.toFixed(2)) + '</div></div>' +
+      ' in this category' + (r.category_median == null ? ', none — global median ×' + R.global_median.toFixed(2) + ' applies' : ' (×' + r.category_median.toFixed(2) + '), pulled toward the global ×' + R.global_median.toFixed(2)) +
+      (r.category_spread ? '; their spread is ×' + r.category_spread.toFixed(2) + ', so the pull is stronger' : '') + '</div></div>' +
       '<div class="model-cell"><div class="k">TVL (base)</div><div class="v">' + money(r.tvl_usd) + '</div></div>' +
       '<div class="model-cell"><div class="k">Growth multiplier</div><div class="v">×' + r.growth_multiplier.toFixed(2) + '</div></div>' +
       '<div class="model-cell"><div class="k">Age multiplier</div><div class="v">×' + r.age_multiplier.toFixed(2) + '</div></div>' +

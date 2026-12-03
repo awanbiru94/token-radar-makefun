@@ -1,4 +1,4 @@
-// Token radar model "radar-3": one sealed snapshot in, one ranked board out.
+// Token radar model "radar-4": one sealed snapshot in, one ranked board out.
 //
 // The board ranks protocols that record no token yet, by the implied value a
 // token would carry if the protocol's record stayed as it is. The watchlist
@@ -11,14 +11,25 @@
 // listing age, chain count, category) plus one number the snapshot itself
 // supplies: what live tokens are actually worth against their TVL. For each
 // category, the model takes the median market-cap/TVL ratio of the live-token
-// protocols in that category, then pulls it toward the global median (prior
-// weight 5) so a category with one or two live tokens cannot be set by a
-// single outlier; a category with no live token at all takes the global
-// median. The applied multiple is clamped to 0.05..2.00 and is shown, with
-// its comparable count, in the dashboard's comparables table and in every
+// protocols in that category, then pulls it toward the global median so a
+// category with one or two live tokens cannot be set by a single outlier; a
+// category with no live token at all takes the global median. Two guards keep
+// that median honest. First, every live ratio is winsorized to 0.02..5.00
+// before any median is taken, so one absurd ratio (a memecoin at 40x TVL)
+// cannot drag a category's median with it. Second, the pull is
+// dispersion-aware: a category whose live ratios disagree (a wide
+// interquartile range against its median) is trusted less, so its prior
+// weight grows with its spread and its multiple leans harder on the global
+// median; a tight category keeps its own median. The applied multiple is
+// clamped to 0.05..2.00 and is shown, with its comparable count, its median
+// and its spread, in the dashboard's comparables table and in every
 // protocol's model breakdown. No protocol name is ever special-cased.
 //
-//   multiple  = clamp((n x catMedian + 5 x globalMedian) / (n + 5), 0.05, 2.00)
+//   ratio     = clamp(mcap_usd / tvl_usd, 0.02, 5.00) per live token
+//   spread    = (q3 - q1) / category_median of the winsorized ratios
+//               (0 when fewer than 4 comparables)
+//   prior_eff = 5 x (1 + spread)
+//   multiple  = clamp((n x catMedian + prior_eff x globalMedian) / (n + prior_eff), 0.05, 2.00)
 //   growth    = clamp(change_7d, -80, 200) per cent
 //   growthMul = 1 + 0.6 x growth / 100
 //   ageMul    = 0.5 + 0.5 x min(age_days, 1460) / 1460   (unknown age: 540)
@@ -59,9 +70,11 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The constants of model radar-3, as the dashboard states them. */
+/** The constants of model radar-4, as the dashboard states them. */
 export interface ModelConstants {
   prior_weight: number;
+  ratio_floor: number;
+  ratio_cap: number;
   multiple_floor: number;
   multiple_cap: number;
   growth_weight: number;
@@ -79,6 +92,8 @@ export interface ModelConstants {
 
 export const MODEL: ModelConstants = {
   prior_weight: 5,
+  ratio_floor: 0.02,
+  ratio_cap: 5.0,
   multiple_floor: 0.05,
   multiple_cap: 2.0,
   growth_weight: 0.6,
@@ -95,7 +110,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** One category's comparable multiple, as the dashboard's table shows it. */
 export interface ComparableRow {
@@ -103,6 +118,7 @@ export interface ComparableRow {
   multiple: number;
   comparables: number;
   category_median: number | null;
+  category_spread: number;
   global_median: number;
 }
 
@@ -140,6 +156,7 @@ export interface BoardRow {
     category_multiple: number;
     category_comparables: number;
     category_median: number | null;
+    category_spread: number;
     growth_pct: number;
     growth_multiplier: number;
     age_multiplier: number;
@@ -167,6 +184,7 @@ export interface RadarRow {
   category_multiple: number;
   category_comparables: number;
   category_median: number | null;
+  category_spread: number;
   growth_multiplier: number;
   age_multiplier: number;
   chain_multiplier: number;
@@ -239,24 +257,36 @@ function median(sorted: number[]): number | null {
 /** Round to 4 decimals for the breakdown the dashboard shows. */
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
+/** Round to 2 decimals for the spread the dashboard shows. */
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** The quartile of a sorted list at position `q` (0..1), nearest-rank. */
+function quartile(sorted: number[], q: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * q))]!;
+}
+
 /**
  * The comparable multiples of one snapshot: for every category the board
  * ranks, the median market-cap/TVL ratio of the live-token protocols in that
- * category, pulled toward the global median by the prior weight so a thin
- * category is never set by a single outlier. A category with no live token
- * takes the global median. The table is sorted by multiple, strongest first.
+ * category, winsorized to the model's ratio band first so one absurd ratio
+ * cannot drag a median, then pulled toward the global median by a prior
+ * weight that grows with the category's own spread — a category whose live
+ * ratios disagree is trusted less, so its multiple leans harder on the
+ * global median. A category with no live token takes the global median. The
+ * table is sorted by multiple, strongest first.
  */
 export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): { global_median: number; rows: ComparableRow[] } {
   const live = snapshot.protocols.filter(
     (p) => !isPreToken(p) && p.category !== 'CEX' && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0,
   );
-  const all = live.map((p) => (p.mcap_usd as number) / p.tvl_usd).sort((a, b) => a - b);
+  const winsor = (r: number): number => Math.min(model.ratio_cap, Math.max(model.ratio_floor, r));
+  const all = live.map((p) => winsor((p.mcap_usd as number) / p.tvl_usd)).sort((a, b) => a - b);
   const global = median(all) ?? 1;
   const byCategory = new Map<string, number[]>();
   for (const p of live) {
     const key = p.category ?? 'Uncategorised';
     const list = byCategory.get(key) ?? [];
-    list.push((p.mcap_usd as number) / p.tvl_usd);
+    list.push(winsor((p.mcap_usd as number) / p.tvl_usd));
     byCategory.set(key, list);
   }
   const ranked = new Set<string>();
@@ -271,11 +301,15 @@ export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MO
     const ratios = (byCategory.get(category) ?? []).sort((a, b) => a - b);
     const catMedian = median(ratios);
     const n = ratios.length;
+    const spread = catMedian === null || n < 4 || catMedian === 0
+      ? 0
+      : (quartile(ratios, 0.75) - quartile(ratios, 0.25)) / catMedian;
+    const priorEff = model.prior_weight * (1 + spread);
     const pulled = catMedian === null
       ? global
-      : (n * catMedian + model.prior_weight * global) / (n + model.prior_weight);
+      : (n * catMedian + priorEff * global) / (n + priorEff);
     const multiple = Math.min(model.multiple_cap, Math.max(model.multiple_floor, pulled));
-    return { category, multiple: round4(multiple), comparables: n, category_median: catMedian === null ? null : round4(catMedian), global_median: round4(global) };
+    return { category, multiple: round4(multiple), comparables: n, category_median: catMedian === null ? null : round4(catMedian), category_spread: round2(spread), global_median: round4(global) };
   });
   rows.sort((a, b) => b.multiple - a.multiple || (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
   return { global_median: round4(global), rows };
@@ -338,9 +372,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   const multipleOf = new Map(comparables.map((c) => [c.category, c]));
   const watch = new Set(snapshot.watchlist);
   const scored = [...chosen.values()].map((p) => {
-    const comp = multipleOf.get(p.category ?? 'Uncategorised') ?? { multiple: 1, comparables: 0, category_median: null };
+    const comp = multipleOf.get(p.category ?? 'Uncategorised') ?? { multiple: 1, comparables: 0, category_median: null, category_spread: 0 };
     const v = impliedValue(p, snapshot.as_of, model, comp.multiple);
-    return { p, ...v, multiple: comp.multiple, comparables: comp.comparables, categoryMedian: comp.category_median };
+    return { p, ...v, multiple: comp.multiple, comparables: comp.comparables, categoryMedian: comp.category_median, categorySpread: comp.category_spread };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -363,6 +397,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       category_multiple: s.multiple,
       category_comparables: s.comparables,
       category_median: s.categoryMedian,
+      category_spread: s.categorySpread,
       growth_pct: s.growthPct,
       growth_multiplier: round4(s.growthMult),
       age_multiplier: round4(s.ageMult),
@@ -544,6 +579,7 @@ export function radarRow(row: BoardRow): RadarRow {
     category_multiple: row.model.category_multiple,
     category_comparables: row.model.category_comparables,
     category_median: row.model.category_median,
+    category_spread: row.model.category_spread,
     growth_multiplier: row.model.growth_multiplier,
     age_multiplier: row.model.age_multiplier,
     chain_multiplier: row.model.chain_multiplier,
